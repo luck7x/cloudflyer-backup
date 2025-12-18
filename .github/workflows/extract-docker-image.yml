@@ -1,0 +1,64 @@
+name: Extract Docker Image Source
+
+on:
+  workflow_dispatch:  # 手动触发
+
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Pull Docker image
+        run: docker pull jackzzs/cloudflyer
+
+      - name: Show image history
+        run: docker history jackzzs/cloudflyer --no-trunc > image_history.txt
+
+      - name: Create container and export filesystem
+        run: |
+          docker create --name temp_container jackzzs/cloudflyer
+          docker export temp_container -o cloudflyer_fs.tar
+          docker rm temp_container
+
+      - name: Extract filesystem
+        run: |
+          mkdir -p extracted_source
+          tar -xvf cloudflyer_fs.tar -C extracted_source
+          rm cloudflyer_fs.tar
+
+      - name: List extracted files
+        run: |
+          echo "=== Top level directories ===" > file_list.txt
+          ls -la extracted_source >> file_list.txt
+          echo "" >> file_list.txt
+          echo "=== Looking for source code ===" >> file_list.txt
+          find extracted_source -name "*.py" -o -name "*.js" -o -name "*.go" -o -name "*.rs" -o -name "*.ts" -o -name "package.json" -o -name "requirements.txt" -o -name "Cargo.toml" -o -name "go.mod" 2>/dev/null >> file_list.txt || true
+          echo "" >> file_list.txt
+          echo "=== /app directory (if exists) ===" >> file_list.txt
+          ls -laR extracted_source/app 2>/dev/null >> file_list.txt || echo "No /app directory" >> file_list.txt
+          echo "" >> file_list.txt
+          echo "=== /opt directory (if exists) ===" >> file_list.txt
+          ls -laR extracted_source/opt 2>/dev/null >> file_list.txt || echo "No /opt directory" >> file_list.txt
+
+      - name: Copy source to repo root
+        run: |
+          # 复制可能包含源码的目录
+          cp -r extracted_source/app ./source_app 2>/dev/null || echo "No /app"
+          cp -r extracted_source/opt ./source_opt 2>/dev/null || echo "No /opt"
+          cp -r extracted_source/home ./source_home 2>/dev/null || echo "No /home"
+          cp -r extracted_source/usr/src ./source_usr_src 2>/dev/null || echo "No /usr/src"
+          cp -r extracted_source/usr/local/bin ./source_bin 2>/dev/null || echo "No /usr/local/bin"
+          
+          # 清理大文件和不需要的系统文件
+          rm -rf extracted_source
+
+      - name: Commit and push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Extract cloudflyer docker image source - $(date +'%Y-%m-%d %H:%M:%S')" || echo "No changes to commit"
+          git push
